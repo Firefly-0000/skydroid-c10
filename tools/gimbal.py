@@ -23,6 +23,7 @@
 """
 import argparse
 import os
+import mount as mount_mod
 import sys
 import time
 
@@ -85,7 +86,8 @@ def default_port():
     return usb[0] if usb else None
 
 
-def send_command(port, baud, mode, at_cmd, repeat=1, gap=0.25, verbose=True):
+def send_command(port, baud, mode, at_cmd, repeat=1, gap=0.25, verbose=True, mount="front"):
+    at_cmd = mount_mod.map_command(at_cmd, mount)   # 安装方位映射（只动 AT+ANGLE）
     """发一条 AT 命令，返回 True/False。可在别的程序里直接 import 调用。"""
     import serial
     data = (at_cmd.rstrip("\r\n") + "\r\n").encode("ascii")
@@ -134,6 +136,8 @@ def main():
                     help="数据链路波特率（默认 %d；旧固件用 463768）" % DEFAULT_BAUD)
     ap.add_argument("-m", "--mode", choices=("relay", "direct"), default=os.environ.get("C10_MODE", "relay"),
                     help="relay=STM32 转发（推荐）；direct=PC 切波特率直驱")
+    ap.add_argument("--mount", default=os.environ.get("C10_MOUNT", "front"),
+                    help="安装方位 front/back/up/down（也可写 向前/向后/向上/向下）")
     ap.add_argument("--repeat", type=int, default=1, help="重复发送次数")
     ap.add_argument("--list-ports", action="store_true", help="列出串口")
     ap.add_argument("cmd", nargs="?", help="命令名（见下表）或 raw")
@@ -166,7 +170,7 @@ def main():
         print("找不到串口，请用 -p 指定（--list-ports 查看）")
         return 2
 
-    ok = send_command(port, a.baud, a.mode, at_cmd, repeat=a.repeat)
+    ok = send_command(port, a.baud, a.mode, at_cmd, repeat=a.repeat, mount=a.mount)
     return 0 if ok else 1
 
 

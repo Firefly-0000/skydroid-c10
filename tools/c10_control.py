@@ -28,6 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from live_serial import SerialPipeline, FFMPEG  # noqa: E402
+import mount as mount_mod  # noqa: E402
 
 # 云台命令的真实波特率（相机控制口实测）= 2 Mbaud。
 # relay 模式下由 STM32 负责把这个速率转出去，PC 不用管；
@@ -38,6 +39,7 @@ CMD_HOLD_MS = 150
 # 数据链路波特率：500000 = STM32 APB1 32MHz / BRR 4，整数分频、Windows/Linux 都原生支持
 DEFAULT_BAUD = 500000
 MODE = "relay"          # relay=相机 RX 接 PA9（当前接线，按住不冻结）；direct=相机 RX 在 CH340 TX
+MOUNT = "front"       # 安装方位 front/back/up/down，见 mount.py（官方无接口，软件适配）
 
 # 按住连发：首次延迟 HOLD_DELAY_MS 后开始，每 HOLD_REPEAT_MS 发一次，最长 HOLD_MAX_MS
 HOLD_DELAY_MS = 300
@@ -87,7 +89,7 @@ class ControlApp:
         self.ImageTk = ImageTk
 
         self.root = tk.Tk()
-        self.root.title("云台控制 + 实时预览  %s @ %d" % (port, baud))
+        self.root.title("云台控制 + 实时预览  %s @ %d" % (port or "未连接", baud))
         self.root.configure(bg="#101010")
 
         left = tk.Frame(self.root, bg="#101010")
@@ -124,6 +126,27 @@ class ControlApp:
                               relief="flat", anchor="w", padx=8, pady=3)
             b.pack(fill="x", pady=1)
 
+        tk.Label(right, text="安装方位（软件适配）", fg="#888888", bg="#101010",
+                 anchor="w", font=("Microsoft YaHei", 9, "bold")).pack(fill="x", pady=(8, 2))
+        self.mount_var = tk.StringVar(value=MOUNT)
+        row = tk.Frame(right, bg="#101010")
+        row.pack(fill="x")
+        for _k, _cn, _d in mount_mod.list_all():
+            tk.Radiobutton(row, text=_cn.split("（")[0], value=_k, variable=self.mount_var,
+                           command=lambda k=_k: self.set_mount(k),
+                           bg="#101010", fg="#e0e0e0", selectcolor="#2a4a2a",
+                           activebackground="#101010", activeforeground="#ffffff",
+                           font=("Microsoft YaHei", 8), indicatoron=0, width=5,
+                           relief="flat", pady=2).pack(side="left", padx=1)
+        self.mount_hint = tk.Label(right, text="", fg="#7fa0d0", bg="#101010",
+                                   anchor="w", wraplength=240, justify="left",
+                                   font=("Microsoft YaHei", 8))
+        self.mount_hint.pack(fill="x")
+        self.mount_hint.configure(text=mount_mod.describe(MOUNT))
+        tk.Button(right, text="重连串口", command=self._reconnect,
+                  bg="#2a3a2a", fg="#cfe8cf", activebackground="#3a4a3a",
+                  relief="flat", anchor="center", pady=3).pack(fill="x", pady=(4, 0))
+
         tk.Label(right, text="自定义 AT 命令", fg="#888888", bg="#101010",
                  anchor="w", font=("Microsoft YaHei", 9, "bold")).pack(fill="x", pady=(8, 2))
         self.entry = tk.Entry(right, bg="#1a1a1a", fg="#e0e0e0", insertbackground="#e0e0e0")
@@ -146,7 +169,10 @@ class ControlApp:
         self._port = port
         self._baud = baud
         self.set_status("正在启动预览…", "#d0a060")
-        self.root.after(60, self._start_pipeline)
+        if port:
+            self.root.after(60, self._start_pipeline)
+        else:
+            self.set_status("未检测到 CH340 串口 —— 插上后点「重连串口」", "#ff9040")
         self.root.after(40, self.tick)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -160,6 +186,7 @@ class ControlApp:
             self.set_status("串口打开失败", "#ff6666")
             return
         self.set_status("预览启动中…", "#cccccc")
+        self.root.after(900, self._sync_mount_flip)
 
     # ---- 按住连发 ----
     def _hold_start(self, cmd, tip):
@@ -214,6 +241,7 @@ class ControlApp:
 
     # ---- 发送 ----
     def send(self, cmd, tip=""):
+        cmd = mount_mod.map_command(cmd, MOUNT)   # 安装方位映射（只动 AT+ANGLE）
         ser = getattr(self.p, "ser", None)
         if ser is None:
             self.set_status("串口未就绪", "#ff6666")
@@ -260,6 +288,48 @@ class ControlApp:
     def sync_time(self):
         self.send("AT+DATE -s%s\r\n" % time.strftime("%Y-%m-%d %H:%M:%S"), "对时")
 
+    # ---- 安装方位（官方无接口，软件适配：命令映射 + 画面翻转/旋转） ----
+    def _reconnect(self):
+        """没插 CH340 也能开着窗口，插上后点这里重连"""
+        if self.p is not None:
+            self.set_status("管线已在运行", "#d0a060")
+            return
+        port = self._port
+        if not port:
+            try:
+                import serial.tools.list_ports as _lp
+                cand = [p.device for p in _lp.comports()
+                        if "CH340" in (p.description or "").upper()
+                        or "1A86" in (p.hwid or "").upper()]
+                if cand:
+                    port = cand[0]
+            except Exception:
+                pass
+        if not port:
+            self.set_status("还没找到 CH340 —— 检查 USB 线和驱动", "#ff6666")
+            return
+        self._port = port
+        self.set_status("重连 %s…" % port, "#d0a060")
+        self.root.after(50, self._start_pipeline)
+
+
+    def set_mount(self, key):
+        global MOUNT
+        MOUNT = mount_mod.resolve(key)
+        try:
+            self.mount_var.set(MOUNT)
+            self.mount_hint.configure(text=mount_mod.describe(MOUNT))
+        except Exception:
+            pass
+        self._log("安装方位 → %s" % mount_mod.preset(MOUNT)["cn"])
+        self.send(mount_mod.flip_command(MOUNT), "画面方向")
+
+    def _sync_mount_flip(self):
+        if getattr(self, "_closed", False):
+            return
+        self.send(mount_mod.flip_command(MOUNT), "画面方向")
+
+
     def _log(self, txt):
         self.log.insert("end", txt + "\n")
         self.log.see("end")
@@ -286,6 +356,9 @@ class ControlApp:
         if fr is not None and seq != self.last_seq:
             self.last_seq = seq
             img = self.Image.frombytes("RGB", (W, H), fr)
+            _rot = mount_mod.rotate(MOUNT)
+            if _rot:
+                img = img.rotate(-_rot, expand=False)
             self.photo = self.ImageTk.PhotoImage(img)
             self.canvas.delete("v")
             self.canvas.create_image(0, 0, image=self.photo, anchor="nw", tags="v")
@@ -323,7 +396,7 @@ def _close_splash():
 def main():
     _dbg('进入 main')
     import argparse
-    global MODE
+    global MODE, MOUNT
     ap = argparse.ArgumentParser(description="云台相机 预览+控制")
     ap.add_argument("--port", default=os.environ.get("C10_PORT"),
                     help="串口，如 COM17 / /dev/ttyUSB0；不给则自动搜索")
@@ -331,9 +404,16 @@ def main():
                     help="数据链路波特率（默认 500000；旧固件用 463768）")
     ap.add_argument("--mode", choices=("relay", "direct"), default="relay",
                     help="relay=STM32 转发命令（推荐，视频不中断）；direct=PC 切波特率直驱")
+    ap.add_argument("--mount", default="front",
+                    help="安装方位 front/back/up/down（也可写 向前/向后/向上/向下）")
     a = ap.parse_args()
     _close_splash()
     MODE = a.mode
+    try:
+        MOUNT = mount_mod.resolve(a.mount)
+    except ValueError as e:
+        print(e)
+        return 2
     port = a.port
     if not port:
         # 优先直接认 CH340/CH341（毫秒级）。慢扫每个口 3 个波特率 × 4 秒，启动会多花十几秒。
@@ -354,11 +434,11 @@ def main():
         for k, v in report.items():
             print("  %-22s %s" % (k, v))
         if not port:
-            print("没找到能读到视频的串口，请用 --port 指定")
-            return 2
-        print("选中 %s @ %d" % (port, baud))
-        a.baud = baud
-    print("模式 %s，串口 %s @ %d" % (MODE, port, a.baud))
+            print("没找到串口，界面里可以稍后重连")
+        else:
+            print("选中 %s @ %d" % (port, baud))
+            a.baud = baud
+    print("模式 %s，串口 %s @ %s" % (MODE, port, a.baud))
     app = ControlApp(port, a.baud)
     _dbg('构造完成')
     app.run()
