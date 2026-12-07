@@ -49,6 +49,16 @@ SPS_PATTERNS = (b"\x00\x00\x00\x01\x27", b"\x00\x00\x01\x27",
                 b"\x00\x00\x00\x01\x67", b"\x00\x00\x01\x67")
 
 
+
+def _tlog(msg):
+    r"""临时启动计时（写 %TEMP%\c10start.log）"""
+    try:
+        import datetime, tempfile
+        p = os.path.join(tempfile.gettempdir(), "c10start.log")
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s  [ls] %s\n" % (datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3], msg))
+    except Exception:
+        pass
 class SerialPipeline:
     def __init__(self, port=None, baud=500000, replay=None, on_error=None):
         self.port = port or os.environ.get("C10_PORT") or ("COM17" if os.name == "nt" else "/dev/ttyUSB0")
@@ -84,8 +94,15 @@ class SerialPipeline:
                 "-probesize", "50000", "-analyzeduration", "0",
                 "-f", "h264", "-i", "tcp://127.0.0.1:%d?listen=1" % PORT,
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        # Windows 下打包成 windowed exe 时，子进程默认会弹一个黑色控制台窗口，
+        # 盖住界面还抢焦点 —— 必须显式 CREATE_NO_WINDOW。
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = 0x08000000          # CREATE_NO_WINDOW
         self.ff = subprocess.Popen(args, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, bufsize=0)
+                                   stderr=subprocess.DEVNULL,
+                                   stdin=subprocess.DEVNULL,
+                                   bufsize=0, **kw)
         self.aligned = False
         s = None
         for _ in range(60):
@@ -116,6 +133,7 @@ class SerialPipeline:
                 import serial
                 self.ser = serial.Serial(self.port, self.baud, timeout=0.05)
                 self.ser.reset_input_buffer()
+                _tlog('串口已开')
             except Exception as e:
                 self.on_error("打开 %s 失败: %s" % (self.port, e))
                 self.running = False

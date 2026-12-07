@@ -44,6 +44,18 @@ HOLD_DELAY_MS = 300
 HOLD_REPEAT_MS = 120
 HOLD_MAX_MS = 6000
 
+
+# ---- 启动耗时诊断（临时）----
+_START = time.time()
+def _dbg(msg):
+    try:
+        import datetime, tempfile
+        p = os.path.join(tempfile.gettempdir(), "c10start.log")
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s  +%.2fs  %s\n" % (datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3], time.time() - _START, msg))
+    except Exception:
+        pass
+_dbg("模块导入完成")
 W, H = 640, 360
 
 # 按钮定义：(分组, 标签, 命令, 说明)
@@ -127,13 +139,27 @@ class ControlApp:
         self._closed = False
         self.last_seq = -1
         self.photo = None
-        self.p = SerialPipeline(port=port, baud=baud, on_error=self._on_err)
-        if not self.p.start():
-            self.set_status("串口打开失败", "#ff6666")
-        else:
-            self.set_status("预览启动中…", "#cccccc")
+        # 管线（ffmpeg + 串口）放到窗口显示之后再启动：
+        # ffmpeg 冷启动在打包版上要 10 秒以上，同步做会让窗口迟迟不出来，
+        # 用户以为程序没反应就在按按钮。
+        self.p = None
+        self._port = port
+        self._baud = baud
+        self.set_status("正在启动预览…", "#d0a060")
+        self.root.after(60, self._start_pipeline)
         self.root.after(40, self.tick)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def _start_pipeline(self):
+        if getattr(self, "_closed", False):
+            return
+        self.set_status("正在启动视频管线（ffmpeg 冷启动较慢）…", "#d0a060")
+        self.root.update_idletasks()
+        self.p = SerialPipeline(port=self._port, baud=self._baud, on_error=self._on_err)
+        if not self.p.start():
+            self.set_status("串口打开失败", "#ff6666")
+            return
+        self.set_status("预览启动中…", "#cccccc")
 
     # ---- 按住连发 ----
     def _hold_start(self, cmd, tip):
@@ -250,6 +276,9 @@ class ControlApp:
     def tick(self):
         if getattr(self, '_closed', False):
             return
+        if self.p is None:
+            self.root.after(40, self.tick)
+            return
         # 只在有新帧时重建图像（照 live_serial 的做法），否则 Tk 会被拖死
         with self.p.lock:
             fr = self.p.frame
@@ -272,7 +301,8 @@ class ControlApp:
         self._closed = True
         self._hold_stop()
         try:
-            self.p.stop()
+            if self.p is not None:
+                self.p.stop()
         except Exception:
             pass
         self.root.destroy()
@@ -281,7 +311,17 @@ class ControlApp:
         self.root.mainloop()
 
 
+def _close_splash():
+    """PyInstaller --splash 的启动画面必须显式关闭，否则一直挂着"""
+    try:
+        import pyi_splash
+        pyi_splash.close()
+    except Exception:
+        pass
+
+
 def main():
+    _dbg('进入 main')
     import argparse
     global MODE
     ap = argparse.ArgumentParser(description="云台相机 预览+控制")
@@ -292,8 +332,21 @@ def main():
     ap.add_argument("--mode", choices=("relay", "direct"), default="relay",
                     help="relay=STM32 转发命令（推荐，视频不中断）；direct=PC 切波特率直驱")
     a = ap.parse_args()
+    _close_splash()
     MODE = a.mode
     port = a.port
+    if not port:
+        # 优先直接认 CH340/CH341（毫秒级）。慢扫每个口 3 个波特率 × 4 秒，启动会多花十几秒。
+        try:
+            import serial.tools.list_ports as _lp
+            _c = [p.device for p in _lp.comports()
+                  if "CH340" in (p.description or "").upper()
+                  or "1A86" in (p.hwid or "").upper()]
+            if len(_c) == 1:
+                port = _c[0]
+                print("自动选中 CH340: %s" % port)
+        except Exception:
+            pass
     if not port:
         from live_serial import find_video_port
         print("未指定串口，自动搜索…")
@@ -306,7 +359,10 @@ def main():
         print("选中 %s @ %d" % (port, baud))
         a.baud = baud
     print("模式 %s，串口 %s @ %d" % (MODE, port, a.baud))
-    ControlApp(port, a.baud).run()
+    app = ControlApp(port, a.baud)
+    _dbg('构造完成')
+    app.run()
+    _dbg('退出')
     return 0
 
 
