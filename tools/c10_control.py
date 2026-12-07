@@ -97,6 +97,8 @@ class ControlApp:
                   bg="#2a2a2a", fg="#e0e0e0", relief="flat").pack(fill="x", pady=(8, 2))
 
         self.sent = 0
+        self.last_seq = -1
+        self.photo = None
         self.p = SerialPipeline(port=port, baud=baud, on_error=self._on_err)
         if not self.p.start():
             self.set_status("串口打开失败", "#ff6666")
@@ -137,18 +139,23 @@ class ControlApp:
 
     # ---- 预览循环 ----
     def tick(self):
-        fr = self.p.frame
-        if fr is not None:
-            try:
-                img = self.Image.frombytes("RGB", (W, H), fr)
-                self.photo = self.ImageTk.PhotoImage(img)
-                self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
-            except Exception:
-                pass
-            if self.p.frames % 15 == 0:
-                self.set_status("%.1f fps  %.1f kB/s  已发 %d 条命令"
-                                % (self.p.dec_fps, self.p.rx_rate / 1024.0, self.sent), "#aaaaaa")
-        self.root.after(40, self.tick)
+        # 只在有新帧时重建图像（照 live_serial 的做法），否则 Tk 会被拖死
+        with self.p.lock:
+            fr = self.p.frame
+            seq = self.p.frame_seq
+        if fr is not None and seq != self.last_seq:
+            self.last_seq = seq
+            img = self.Image.frombytes("RGB", (W, H), fr)
+            self.photo = self.ImageTk.PhotoImage(img)
+            self.canvas.delete("v")
+            self.canvas.create_image(0, 0, image=self.photo, anchor="nw", tags="v")
+        if self.p.frames == 0:
+            if self.sent == 0:
+                self.set_status("等待首帧…  已收 %.1f kB" % (self.p.rx_bytes / 1024.0), "#d0a060")
+        elif self.p.frames % 15 == 0:
+            self.set_status("%.1f fps  %.1f kB/s  已收 %d 帧  已发 %d 条命令"
+                            % (self.p.dec_fps, self.p.rx_rate, self.p.frames, self.sent), "#7fd07f")
+        self.root.after(16, self.tick)
 
     def on_close(self):
         try:
