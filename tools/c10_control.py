@@ -37,7 +37,12 @@ CMD_HOLD_MS = 150
 
 # 数据链路波特率：500000 = STM32 APB1 32MHz / BRR 4，整数分频、Windows/Linux 都原生支持
 DEFAULT_BAUD = 500000
-MODE = "relay"          # relay | direct
+MODE = "direct"         # direct=当前接线（相机 RX 在 CH340 TX）；relay=相机 RX 挪到 PA9
+
+# 按住连发：首次延迟 HOLD_DELAY_MS 后开始，每 HOLD_REPEAT_MS 发一次，最长 HOLD_MAX_MS
+HOLD_DELAY_MS = 300
+HOLD_REPEAT_MS = 120
+HOLD_MAX_MS = 6000
 
 W, H = 640, 360
 
@@ -94,9 +99,17 @@ class ControlApp:
                 cur_group = group
                 tk.Label(right, text=group, fg="#888888", bg="#101010",
                          anchor="w", font=("Microsoft YaHei", 9, "bold")).pack(fill="x", pady=(6, 2))
-            b = tk.Button(right, text=label, command=lambda c=cmd, t=tip, l=label: self.send(c, t or l),
-                          bg="#2a2a2a", fg="#e0e0e0", activebackground="#3a3a3a",
-                          relief="flat", anchor="w", padx=8, pady=3)
+            if group == "云台":
+                # 云台按钮：按住 = 连续发（松手停），单击 = 发一次
+                b = tk.Button(right, text=label,
+                              bg="#2a2a2a", fg="#e0e0e0", activebackground="#3a3a3a",
+                              relief="flat", anchor="w", padx=8, pady=3)
+                b.bind("<ButtonPress-1>", lambda e, c=cmd, t=tip, l=label: self._hold_start(c, t or l))
+                b.bind("<ButtonRelease-1>", lambda e: self._hold_stop())
+            else:
+                b = tk.Button(right, text=label, command=lambda c=cmd, t=tip, l=label: self.send(c, t or l),
+                              bg="#2a2a2a", fg="#e0e0e0", activebackground="#3a3a3a",
+                              relief="flat", anchor="w", padx=8, pady=3)
             b.pack(fill="x", pady=1)
 
         tk.Label(right, text="自定义 AT 命令", fg="#888888", bg="#101010",
@@ -111,6 +124,7 @@ class ControlApp:
                   bg="#2a2a2a", fg="#e0e0e0", relief="flat").pack(fill="x", pady=(8, 2))
 
         self.sent = 0
+        self._closed = False
         self.last_seq = -1
         self.photo = None
         self.p = SerialPipeline(port=port, baud=baud, on_error=self._on_err)
@@ -120,6 +134,57 @@ class ControlApp:
             self.set_status("预览启动中…", "#cccccc")
         self.root.after(40, self.tick)
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    # ---- 按住连发 ----
+    def _hold_start(self, cmd, tip):
+        self._hold_stop()
+        self._hold_cmd = cmd
+        self._hold_tip = tip
+        self._hold_t0 = time.time()
+        self._hold_job = None
+        self._hold_baud_switched = False
+        ser = getattr(self.p, "ser", None)
+        if MODE != "relay" and ser is not None:
+            # 直连模式：整段按住期间把串口停在 2 Mbaud，松手才切回。
+            # 这样连发不会每条都切一次速率（那会把串口拖死）。
+            try:
+                ser.baudrate = CMD_BAUD
+                self._hold_baud_switched = True
+                self.p.paused = True      # 别把 2 Mbaud 的垃圾喂给解码器
+            except Exception:
+                pass
+        self.send(cmd, tip)                 # 按下立刻发一条，响应不延迟
+        self._hold_job = self.root.after(HOLD_DELAY_MS, self._hold_tick)
+
+    def _hold_tick(self):
+        if not getattr(self, "_hold_cmd", None):
+            return
+        if (time.time() - self._hold_t0) * 1000 > HOLD_MAX_MS:
+            self._hold_stop()
+            self.set_status("已到连发上限 %d ms" % HOLD_MAX_MS, "#d0a060")
+            return
+        self.send(self._hold_cmd, self._hold_tip)
+        self._hold_job = self.root.after(HOLD_REPEAT_MS, self._hold_tick)
+
+    def _hold_stop(self):
+        job = getattr(self, "_hold_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+        self._hold_job = None
+        self._hold_cmd = None
+        if getattr(self, "_hold_baud_switched", False):
+            self._hold_baud_switched = False
+            video_baud = getattr(self.p, "baud", DEFAULT_BAUD)
+            try:
+                self.p.ser.baudrate = video_baud
+            except Exception:
+                pass
+            self.p.paused = False
+            self.root.after(0, self.p.soft_resync)   # 清积压 + 等下一个 SPS（不重启 ffmpeg）
+            self.set_status("已松手，画面恢复中…", "#d0a060")
 
     # ---- 发送 ----
     def send(self, cmd, tip=""):
@@ -134,8 +199,12 @@ class ControlApp:
                 # PC 这边完全不动波特率 → 视频流不中断、不用重启解码器。
                 ser.write(cmd.encode("ascii"))
                 ser.flush()
+            elif getattr(self, "_hold_baud_switched", False):
+                # 按住期间串口已停在 2 Mbaud，直接写，不发一条切一次
+                ser.write(cmd.encode("ascii"))
+                ser.flush()
             else:
-                # 直连模式：PC 自己把串口切到 2 Mbaud 发，发完切回。
+                # 直连模式（单击）：切到 2 Mbaud 发一条，稍后切回
                 switched = video_baud != CMD_BAUD
                 if switched:
                     ser.baudrate = CMD_BAUD
@@ -179,6 +248,8 @@ class ControlApp:
 
     # ---- 预览循环 ----
     def tick(self):
+        if getattr(self, '_closed', False):
+            return
         # 只在有新帧时重建图像（照 live_serial 的做法），否则 Tk 会被拖死
         with self.p.lock:
             fr = self.p.frame
@@ -198,6 +269,8 @@ class ControlApp:
         self.root.after(16, self.tick)
 
     def on_close(self):
+        self._closed = True
+        self._hold_stop()
         try:
             self.p.stop()
         except Exception:
@@ -216,7 +289,7 @@ def main():
                     help="串口，如 COM17 / /dev/ttyUSB0；不给则自动搜索")
     ap.add_argument("--baud", type=int, default=DEFAULT_BAUD,
                     help="数据链路波特率（默认 500000；旧固件用 463768）")
-    ap.add_argument("--mode", choices=("relay", "direct"), default="relay",
+    ap.add_argument("--mode", choices=("relay", "direct"), default="direct",
                     help="relay=STM32 转发命令（推荐，视频不中断）；direct=PC 切波特率直驱")
     a = ap.parse_args()
     MODE = a.mode

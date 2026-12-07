@@ -68,6 +68,8 @@ class SerialPipeline:
         self.ff = None
         self.sock = None
         self.aligned = False
+        self.paused = False              # True 时不往解码器喂数据（发命令期间）
+        self._ff_lock = threading.Lock()
         self.rec_fh = None
         self.rec_path = None
         self.q = bytearray()
@@ -197,20 +199,31 @@ class SerialPipeline:
                     continue
                 chunk = chunk[idx:]
                 self.aligned = True
+            if self.paused:
+                continue
             s = self.sock
             if s is None:
                 continue
             try:
                 s.sendall(chunk)
             except Exception:
-                self.on_error("解码器断开，重启 ffmpeg…")
                 try:
-                    if self.ff:
-                        self.ff.kill()
-                    self._start_ffmpeg()
+                    self._restart_ffmpeg()
                 except Exception:
                     self.running = False
                     break
+
+    def soft_resync(self):
+        """轻量恢复：只清积压 + 重新等 SPS，不重启 ffmpeg。
+
+        发命令期间若已 paused（没喂垃圾给解码器），松手后 ffmpeg 只是
+        在等数据，清掉旧字节、从下一个 SPS 开始喂即可，比重启快得多
+        （重启 ffmpeg 要 3-4 秒才重新出帧）。
+        """
+        with self.q_lock:
+            self.q = bytearray()
+            self.q_off = 0
+        self.aligned = False
 
     def resync(self):
         """清空积压字节并重启 ffmpeg 解码器。
