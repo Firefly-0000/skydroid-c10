@@ -69,7 +69,26 @@ PRESETS = {
         "flip": "-x0 -y0",
         "rotate": 90,
     },
-    "down": {
+    # ===== +90 安装：以当前摆放为基准，整机再绕光轴转 90° =====
+    # 用户原话：「以现在这个安装为正，向上为加，预计安装是俯仰角+90的」
+    # → 命令方向保持原样（向上 = P 增大），只把画面转 90°
+    # p90 / p270 是转的两个方向，装上后哪个画面正就用哪个
+    "p90": {
+        "cn": "+90 安装（画面逆时针 90°）",
+        "desc": "命令同正装（向上为加），画面转 90°",
+        "P180": "-P180", "P90": "-P90", "P0": "-P0",
+        "X1": "-X1", "X0": "-X0",
+        "flip": "-x0 -y0",
+        "rotate": 90,
+    },
+    "p270": {
+        "cn": "-90 安装（画面顺时针 90°）",
+        "desc": "命令同正装（向上为加），画面转 270°",
+        "P180": "-P180", "P90": "-P90", "P0": "-P0",
+        "X1": "-X1", "X0": "-X0",
+        "flip": "-x0 -y0",
+        "rotate": 270,
+    },    "down": {
         "cn": "向下（底装）",
         "desc": "镜头朝下，命令原样，画面软件转 270°",
         "P180": "-P180", "P90": "-P90", "P0": "-P0",
@@ -84,6 +103,9 @@ ALIASES = {
     "后": "back", "向后": "back", "倒装": "back", "backward": "back", "rear": "back",
     "上": "up", "向上": "up", "顶装": "up", "upward": "up",
     "下": "down", "向下": "down", "底装": "down", "downward": "down",
+    # +90 安装的各种写法
+    "+90": "p90", "p90": "p90", "90": "p90", "俯仰+90": "p90", "顺装90": "p90",
+    "-90": "p270", "p270": "p270", "270": "p270", "俯仰-90": "p270",
 }
 
 
@@ -152,14 +174,14 @@ def describe(name):
 
 
 def list_all():
-    return [(k, PRESETS[k]["cn"], PRESETS[k]["desc"]) for k in ("front", "back", "up", "down")]
+    return [(k, PRESETS[k]["cn"], PRESETS[k]["desc"]) for k in ("front", "back", "up", "down", "p90", "p270")]
 
 
 if __name__ == "__main__":
     for k, cn, desc in list_all():
         print("%-6s %-16s %s" % (k, cn, desc))
     print()
-    for k in ("front", "back", "up", "down"):
+    for k in ("front", "back", "up", "down", "p90", "p270"):
         print(describe(k))
     print()
     print("示例：up 方位下按「向上 / P180」实际发出：",

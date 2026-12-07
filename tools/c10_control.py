@@ -130,14 +130,16 @@ class ControlApp:
                  anchor="w", font=("Microsoft YaHei", 9, "bold")).pack(fill="x", pady=(8, 2))
         self.mount_var = tk.StringVar(value=MOUNT)
         row = tk.Frame(right, bg="#101010")
-        row.pack(fill="x")
-        for _k, _cn, _d in mount_mod.list_all():
-            tk.Radiobutton(row, text=_cn.split("（")[0], value=_k, variable=self.mount_var,
+        row.pack(fill="x", anchor="w")
+        _short = {"front": "正", "back": "后", "up": "上", "down": "下",
+                  "p90": "+90", "p270": "-90"}
+        for _n, (_k, _cn, _d) in enumerate(mount_mod.list_all()):
+            tk.Radiobutton(row, text=_short.get(_k, _k), value=_k, variable=self.mount_var,
                            command=lambda k=_k: self.set_mount(k),
                            bg="#101010", fg="#e0e0e0", selectcolor="#2a4a2a",
                            activebackground="#101010", activeforeground="#ffffff",
-                           font=("Microsoft YaHei", 8), indicatoron=0, width=5,
-                           relief="flat", pady=2).pack(side="left", padx=1)
+                           font=("Consolas", 8), indicatoron=0, width=3,
+                           relief="flat", pady=2).grid(row=_n // 3, column=_n % 3, padx=1, pady=1)
         self.mount_hint = tk.Label(right, text="", fg="#7fa0d0", bg="#101010",
                                    anchor="w", wraplength=240, justify="left",
                                    font=("Microsoft YaHei", 8))
@@ -321,8 +323,21 @@ class ControlApp:
             self.mount_hint.configure(text=mount_mod.describe(MOUNT))
         except Exception:
             pass
+        self._resize_canvas()
         self._log("安装方位 → %s" % mount_mod.preset(MOUNT)["cn"])
         self.send(mount_mod.flip_command(MOUNT), "画面方向")
+
+    def _resize_canvas(self):
+        """90°/270° 安装时画面是竖的，画布也跟着换成竖的，避免大面积黑边"""
+        rot = mount_mod.rotate(MOUNT)
+        cw, ch = (H, W) if rot in (90, 270) else (W, H)
+        try:
+            self.canvas.configure(width=cw, height=ch)
+            self.canvas.delete("v")
+            self.last_seq = -1
+        except Exception:
+            pass
+
 
     def _sync_mount_flip(self):
         if getattr(self, "_closed", False):
@@ -358,7 +373,8 @@ class ControlApp:
             img = self.Image.frombytes("RGB", (W, H), fr)
             _rot = mount_mod.rotate(MOUNT)
             if _rot:
-                img = img.rotate(-_rot, expand=False)
+                img = img.rotate(-_rot, expand=True)
+                img.thumbnail((H, W))   # 转 90° 后是 360x640 竖图，画布同步变
             self.photo = self.ImageTk.PhotoImage(img)
             self.canvas.delete("v")
             self.canvas.create_image(0, 0, image=self.photo, anchor="nw", tags="v")
