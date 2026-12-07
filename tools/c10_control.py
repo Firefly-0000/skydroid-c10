@@ -25,6 +25,10 @@ sys.path.insert(0, HERE)
 
 from live_serial import SerialPipeline, FFMPEG  # noqa: E402
 
+# 云台命令波特率 = 2 Mbaud（实测有效）。视频走 463768，发命令时临时切过去再切回。
+CMD_BAUD = 2000000
+CMD_HOLD_MS = 150
+
 W, H = 640, 360
 
 # 按钮定义：(分组, 标签, 命令, 说明)
@@ -113,14 +117,34 @@ class ControlApp:
         if ser is None:
             self.set_status("串口未就绪", "#ff6666")
             return
+        video_baud = getattr(self.p, "baud", 463768)
         try:
+            # 命令必须走 2 Mbaud（相机控制口实测波特率），视频链路是 463768。
+            # 切过去 → 发完 → 150ms 后切回。
+            switched = video_baud != CMD_BAUD
+            if switched:
+                ser.baudrate = CMD_BAUD
             ser.write(cmd.encode("ascii"))
             ser.flush()
             self.sent += 1
             self._log("→ %s" % cmd.replace("\r\n", ""))
             self.set_status("已发送：%s" % (tip or cmd.strip()), "#7fd07f")
+            if switched:
+                self.root.after(CMD_HOLD_MS, lambda: self._restore_baud(video_baud))
         except Exception as e:
             self.set_status("发送失败：%s" % e, "#ff6666")
+            self._restore_baud(video_baud)
+
+    def _restore_baud(self, video_baud):
+        ser = getattr(self.p, "ser", None)
+        if ser is None:
+            return
+        try:
+            ser.baudrate = video_baud
+        except Exception:
+            pass
+        # 波特率变动会把解码器带偏，清空积压并重启 ffmpeg
+        self.root.after(250, getattr(self.p, "resync", lambda: None))
 
     def sync_time(self):
         self.send("AT+DATE -s%s\r\n" % time.strftime("%Y-%m-%d %H:%M:%S"), "对时")

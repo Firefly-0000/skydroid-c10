@@ -36,9 +36,10 @@ TESTS = [
 THUMB = (48, 27)          # 缩略图尺寸：足够保留构图，又能压掉块状伪影
 MOVE_CORR = 0.85          # 低于这个相关系数 = 画面变了（真转动）
 MIN_QUALITY = 0.80        # 参考用，不再作为否决条件
-SETTLE = 2.5              # 命令后等多久再录（4 Mbaud 模式切换会让画面花约 1 秒）
-ATTEMPTS = 3              # 每条命令录几段取最大值（伪影只会降低相关性，不会抬高）
+SETTLE = 3.5              # 命令后等云台转到位
+ATTEMPTS = 1              # 已确认能控，单次即可
 CAP_SECONDS = 4.0
+CMD_BAUD = 2000000        # 【实测】云台命令波特率 = 2 Mbaud（视频是 463768）
 
 
 def capture(ser, seconds, path):
@@ -152,8 +153,12 @@ def main():
         best_corr, tries = -2.0, 0
         for k in range(ATTEMPTS):
             try:
+                vb = ser.baudrate
+                ser.baudrate = CMD_BAUD          # 命令必须走 2 Mbaud
                 ser.write(data)
                 ser.flush()
+                time.sleep(0.15)
+                ser.baudrate = vb                # 切回视频波特率
             except Exception as e:
                 print("%-12s 发送失败: %s" % (label, e))
                 break

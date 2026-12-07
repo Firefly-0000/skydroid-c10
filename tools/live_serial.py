@@ -205,6 +205,22 @@ class SerialPipeline:
                     self.running = False
                     break
 
+    def resync(self):
+        """清空积压字节并重启 ffmpeg 解码器。
+
+        串口波特率被临时改动过（发控制命令）之后必须调用，否则积压的
+        错误波特率字节会把解码器带偏，表现为画面卡死 / 0 fps。
+        """
+        with self.q_lock:
+            self.q = bytearray()
+            self.q_off = 0
+        self.aligned = False
+        try:
+            if self.ff:
+                self.ff.kill()
+            self._start_ffmpeg()
+        except Exception as e:
+            self.on_error("解码器重启失败: %s" % e)
     # ---- ffmpeg 输出 → 帧（bufsize=0，read 会返回部分数据，必须攒满）----
     def _frame_loop(self, ff):
         buf = bytearray()
