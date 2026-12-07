@@ -71,6 +71,10 @@ volatile uint32_t test_mode    = 0;
 volatile uint32_t cmd_rx_total = 0;
 volatile uint32_t cmd_tx_total = 0;
 volatile uint32_t cmd_last     = 0;
+/* cmd_brr: 0 = 命令走 USART1 默认 2 Mbaud（与视频同速，零副作用）
+ *          16 = 临时把 USART1 切到 4 Mbaud 发命令，发完切回（画面会花 1 秒）
+ *          其它值同理：BRR = 64MHz / (16 * 波特率) */
+volatile uint32_t cmd_brr      = 0;
 volatile uint8_t  ring[RING_SIZE];
 volatile uint8_t  cmd_ring[CMD_RING];
 volatile uint32_t cmd_head   = 0;      /* ISR 写 */
@@ -134,6 +138,35 @@ void main_entry(void)
         if (out_brr && out_brr != cur_brr) {
             cur_brr = out_brr;
             USART2_BRR = cur_brr;
+        }
+
+        /* ---- 备选：命令需要非 2 Mbaud 时，临时切 USART1 波特率发完再切回 ---- */
+        if (cmd_brr && cmd_brr != 32u && cmd_tail != cmd_head) {
+            /* 丢掉此刻积压的视频（切换期间收到的是垃圾） */
+            uint32_t wp = (RING_SIZE - DMA5_CNDTR) % RING_SIZE;
+            wcount += (wp + RING_SIZE - last_wpos) % RING_SIZE;
+            rx_total = wcount;
+            last_wpos = wp;
+            rpos = wp;
+            rcount = wcount;
+
+            USART1_BRR = cmd_brr;
+            while (cmd_tail != cmd_head) {
+                while (!(USART1_SR & (1u << 7))) { }
+                USART1_DR = cmd_ring[cmd_tail & (CMD_RING - 1)];
+                cmd_tail++;
+                cmd_tx_total++;
+            }
+            while (!(USART1_SR & (1u << 6))) { }    /* 等 TC */
+            USART1_BRR = 32;
+
+            /* 再丢一次，扔掉花屏字节 */
+            wp = (RING_SIZE - DMA5_CNDTR) % RING_SIZE;
+            wcount += (wp + RING_SIZE - last_wpos) % RING_SIZE;
+            rx_total = wcount;
+            last_wpos = wp;
+            rpos = wp;
+            rcount = wcount;
         }
 
         /* ---- 视频：USART1 RX -> USART2 TX ---- */

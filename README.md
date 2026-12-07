@@ -133,6 +133,7 @@ fw/sniff.c            诊断固件：只收不发，用来验线（PA3 收到什
 tools/live_serial.py  串口 → ffmpeg(TCP) → tkinter 实时预览
 tools/c10_control.py  V0.2 预览 + 控制按钮（AT 命令）
 tools/c10_probe.py    协议探针：单条命令 + 前后画面差分
+tools/verify_control.py  一键验证：发命令 + 多段取最大相关性判定'动没动'
 tools/measure_bridge.py  三段丢包测量（收 / 发 / PC 收），需要 openocd telnet
 docs/桥接与烧写.md    接线、烧写、计数器地址、故障排查
 docs/协议笔记.md      AT 控制协议 + #TPUG 帧协议（逆向结果）
