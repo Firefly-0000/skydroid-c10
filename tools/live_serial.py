@@ -19,21 +19,28 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 def _find_ffmpeg():
-    """按 环境变量 → 本机已知位置 → PATH 的顺序找 ffmpeg"""
+    """按 环境变量 → PATH → 本机已知位置 的顺序找 ffmpeg（Windows / Linux 通用）"""
     import os
     import shutil
-    for cand in (os.environ.get("FFMPEG"), r"H:\AITTS\ffmpeg\bin\ffmpeg.exe"):
-        if cand and os.path.isfile(cand):
-            return cand
-    return shutil.which("ffmpeg") or r"H:\AITTS\ffmpeg\bin\ffmpeg.exe"
+    cands = [os.environ.get("FFMPEG"), shutil.which("ffmpeg")]
+    if os.name == "nt":
+        cands.append(r"H:\AITTS\ffmpeg\bin\ffmpeg.exe")
+    else:
+        cands += ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+    for c in cands:
+        if c and os.path.isfile(c):
+            return c
+    raise SystemExit("找不到 ffmpeg，请先安装或用 FFMPEG 环境变量指定路径")
 
 
 FFMPEG = _find_ffmpeg()
-OUTDIR = r"H:\DSH_垂起固定翼\runs\20261202-stm32-gimbal\probe"
+OUTDIR = os.environ.get("C10_OUTDIR") or os.path.join(
+    tempfile.gettempdir(), "c10-gimbal")
 PORT = 9982
 
 W, H = 640, 360
@@ -43,8 +50,8 @@ SPS_PATTERNS = (b"\x00\x00\x00\x01\x27", b"\x00\x00\x01\x27",
 
 
 class SerialPipeline:
-    def __init__(self, port="COM13", baud=2000000, replay=None, on_error=None):
-        self.port = port
+    def __init__(self, port=None, baud=500000, replay=None, on_error=None):
+        self.port = port or os.environ.get("C10_PORT") or ("COM17" if os.name == "nt" else "/dev/ttyUSB0")
         self.baud = baud
         self.replay = replay
         self.on_error = on_error or (lambda m: None)
@@ -418,7 +425,7 @@ def run_gui(port, baud):
     return 0
 
 
-CANDIDATE_BAUDS = (463768, 500000, 2000000)
+CANDIDATE_BAUDS = (500000, 463768, 2000000)
 
 
 def find_video_port(bauds=CANDIDATE_BAUDS, seconds=4.0):

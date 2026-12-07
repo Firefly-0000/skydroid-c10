@@ -1,8 +1,12 @@
 """云卓/拓扑联创 双轴云台相机 —— 预览 + 控制（一条 CH340 同时收发）
 
-数据通路：
-    PC ──463768──> CH340 TX ──> STM32 PA3 ──固件转发──> PA9 ──2 Mbaud──> 相机 RX
-    相机 TX ──2 Mbaud──> PA10 ──STM32 桥──> PA2 ──463768──> CH340 RX ──> PC 预览
+数据通路（中继模式 relay，推荐）：
+    PC ──500000──> CH340 TX ──> STM32 PA3 ──固件转发──> PA9 ──2 Mbaud──> 相机 RX
+    相机 TX ──2 Mbaud──> PA10 ──STM32 桥──> PA2 ──500000──> CH340 RX ──> PC 预览
+    → PC 侧全程一个波特率，发命令不打断视频
+
+直连模式 direct（相机 RX 还接在 CH340 TX 那根线上时用）：
+    PC 把串口从 500000 临时切到 2 Mbaud 发命令，发完切回并重启解码器（会花 1-2 秒）
 
 控制协议（AT 文本，\\r\\n 结尾）：
     AT+ANGLE -P0 / -P90 / -P180      俯仰角
@@ -25,9 +29,15 @@ sys.path.insert(0, HERE)
 
 from live_serial import SerialPipeline, FFMPEG  # noqa: E402
 
-# 云台命令波特率 = 2 Mbaud（实测有效）。视频走 463768，发命令时临时切过去再切回。
+# 云台命令的真实波特率（相机控制口实测）= 2 Mbaud。
+# relay 模式下由 STM32 负责把这个速率转出去，PC 不用管；
+# direct 模式下 PC 自己要临时切到 CMD_BAUD。
 CMD_BAUD = 2000000
 CMD_HOLD_MS = 150
+
+# 数据链路波特率：500000 = STM32 APB1 32MHz / BRR 4，整数分频、Windows/Linux 都原生支持
+DEFAULT_BAUD = 500000
+MODE = "relay"          # relay | direct
 
 W, H = 640, 360
 
@@ -117,23 +127,29 @@ class ControlApp:
         if ser is None:
             self.set_status("串口未就绪", "#ff6666")
             return
-        video_baud = getattr(self.p, "baud", 463768)
+        video_baud = getattr(self.p, "baud", DEFAULT_BAUD)
         try:
-            # 命令必须走 2 Mbaud（相机控制口实测波特率），视频链路是 463768。
-            # 切过去 → 发完 → 150ms 后切回。
-            switched = video_baud != CMD_BAUD
-            if switched:
-                ser.baudrate = CMD_BAUD
-            ser.write(cmd.encode("ascii"))
-            ser.flush()
+            if MODE == "relay":
+                # 中继模式：STM32 负责把 500000 转成 2 Mbaud 发给相机，
+                # PC 这边完全不动波特率 → 视频流不中断、不用重启解码器。
+                ser.write(cmd.encode("ascii"))
+                ser.flush()
+            else:
+                # 直连模式：PC 自己把串口切到 2 Mbaud 发，发完切回。
+                switched = video_baud != CMD_BAUD
+                if switched:
+                    ser.baudrate = CMD_BAUD
+                ser.write(cmd.encode("ascii"))
+                ser.flush()
+                if switched:
+                    self.root.after(CMD_HOLD_MS, lambda: self._restore_baud(video_baud))
             self.sent += 1
             self._log("→ %s" % cmd.replace("\r\n", ""))
             self.set_status("已发送：%s" % (tip or cmd.strip()), "#7fd07f")
-            if switched:
-                self.root.after(CMD_HOLD_MS, lambda: self._restore_baud(video_baud))
         except Exception as e:
             self.set_status("发送失败：%s" % e, "#ff6666")
-            self._restore_baud(video_baud)
+            if MODE != "relay":
+                self._restore_baud(video_baud)
 
     def _restore_baud(self, video_baud):
         ser = getattr(self.p, "ser", None)
@@ -194,11 +210,31 @@ class ControlApp:
 
 def main():
     import argparse
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM17")
-    ap.add_argument("--baud", type=int, default=463768)
+    global MODE
+    ap = argparse.ArgumentParser(description="云台相机 预览+控制")
+    ap.add_argument("--port", default=os.environ.get("C10_PORT"),
+                    help="串口，如 COM17 / /dev/ttyUSB0；不给则自动搜索")
+    ap.add_argument("--baud", type=int, default=DEFAULT_BAUD,
+                    help="数据链路波特率（默认 500000；旧固件用 463768）")
+    ap.add_argument("--mode", choices=("relay", "direct"), default="relay",
+                    help="relay=STM32 转发命令（推荐，视频不中断）；direct=PC 切波特率直驱")
     a = ap.parse_args()
-    ControlApp(a.port, a.baud).run()
+    MODE = a.mode
+    port = a.port
+    if not port:
+        from live_serial import find_video_port
+        print("未指定串口，自动搜索…")
+        port, baud, report = find_video_port()
+        for k, v in report.items():
+            print("  %-22s %s" % (k, v))
+        if not port:
+            print("没找到能读到视频的串口，请用 --port 指定")
+            return 2
+        print("选中 %s @ %d" % (port, baud))
+        a.baud = baud
+    print("模式 %s，串口 %s @ %d" % (MODE, port, a.baud))
+    ControlApp(port, a.baud).run()
+    return 0
 
 
 if __name__ == "__main__":

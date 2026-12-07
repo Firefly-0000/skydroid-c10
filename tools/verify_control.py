@@ -39,7 +39,8 @@ MIN_QUALITY = 0.80        # 参考用，不再作为否决条件
 SETTLE = 3.5              # 命令后等云台转到位
 ATTEMPTS = 1              # 已确认能控，单次即可
 CAP_SECONDS = 4.0
-CMD_BAUD = 2000000        # 【实测】云台命令波特率 = 2 Mbaud（视频是 463768）
+CMD_BAUD = 2000000        # 相机控制口真实波特率（direct 模式用）
+DEFAULT_BAUD = 500000     # 中继模式链路波特率
 
 
 def capture(ser, seconds, path):
@@ -97,8 +98,9 @@ def consensus_frame(h264, workdir):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", default="COM17")
-    ap.add_argument("--baud", type=int, default=463768)
+    ap.add_argument("--port", default=None)
+    ap.add_argument("--baud", type=int, default=int(os.environ.get("C10_BAUD", DEFAULT_BAUD)))
+    ap.add_argument("--mode", choices=("relay", "direct"), default=os.environ.get("C10_MODE", "relay"))
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--only", default=None)
     ap.add_argument("--outdir", default="verify_out")
@@ -111,7 +113,20 @@ def main():
         print("没有匹配的测试项")
         return 2
 
-    ser = serial.Serial(a.port, a.baud, timeout=0.05, write_timeout=2)
+    port = a.port
+    if not port:
+        if os.name == "nt":
+            import serial.tools.list_ports as lp
+            cands = [p.device for p in lp.comports()
+                     if "CH340" in (p.description or "").upper()]
+        else:
+            cands = sorted(glob.glob("/dev/ttyUSB*"))
+        if not cands:
+            print("找不到串口，请用 --port 指定")
+            return 2
+        port = cands[0]
+        print("自动选中串口 %s" % port)
+    ser = serial.Serial(port, a.baud, timeout=0.05, write_timeout=2)
     ser.reset_input_buffer()
     time.sleep(0.6)
 

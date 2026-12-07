@@ -59,14 +59,24 @@
 #define CMD_RING  128u
 
 #define BRR_463768 0x45u
+/* APB1 = 32 MHz，标准速率都是整数分频：
+ *   500000 -> BRR 4      (32e6 / (16*4)   = 500000，精确、Linux/Windows 通用)
+ *   463768 -> BRR 0x45   (旧默认，非标准速率)
+ * 中继模式下 PC 侧全场只用一个波特率，选标准速率最省事。 */
+#define BRR_500000 4u
+
+/* 编译时可覆盖：-DDEFAULT_OUT_BRR=0x45 生成旧的 463768 版本 */
+#ifndef DEFAULT_OUT_BRR
+#define DEFAULT_OUT_BRR BRR_500000
+#endif
 
 volatile uint32_t clk_status   = 0;
 volatile uint32_t rx_total     = 0;
 volatile uint32_t tx_total     = 0;
 volatile uint32_t drop_total   = 0;
 volatile uint32_t err_flags    = 0;
-volatile uint32_t out_brr      = BRR_463768;
-volatile uint32_t cur_brr      = BRR_463768;
+volatile uint32_t out_brr      = DEFAULT_OUT_BRR;
+volatile uint32_t cur_brr      = DEFAULT_OUT_BRR;
 volatile uint32_t test_mode    = 0;
 volatile uint32_t cmd_rx_total = 0;
 volatile uint32_t cmd_tx_total = 0;
