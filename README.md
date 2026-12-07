@@ -38,7 +38,9 @@
 
 ### 接线
 
-| C10 摄像头 | STM32 | CH340 |
+V0.1（只读预览）：
+
+| 摄像头 | STM32 | CH340 |
 |---|---|---|
 | TX | **PA10** (USART1_RX) | — |
 | GND | GND | GND |
@@ -46,6 +48,23 @@
 
 - CH340 的 TX 不用接（V0.1 是单向只读）。
 - ST-Link 接 SWD（3.3V / GND / SWDIO / SWCLK）。
+
+V0.2（加控制，实验性）：
+
+| 摄像头 | STM32 | CH340 |
+|---|---|---|
+| TX | PA10 | — |
+| **RX** | **PA9** (USART1_TX) | — |
+| GND | GND | GND |
+| — | PA2 (USART2_TX) | RX |
+| — | PA3 (USART2_RX) | **TX** |
+
+- 烧 `fw/bridge_tx.c` 编出的固件：下行视频照旧，上行把 PC 在 463768 发的 AT 命令
+  原样从 PA9 以 2 Mbaud 转发给摄像头。
+- 用 `tools/c10_control.py` 点按钮即可控制（同一条 CH340 边看边控）。
+- **注意**：控制链路目前只验证到“PC→PA3→PA9 字节完全一致”，相机是否响应
+  还差 PA9→相机 RX 这根线，见 [docs/协议笔记.md §四](docs/协议笔记.md)。
+
 
 ## 快速开始
 
