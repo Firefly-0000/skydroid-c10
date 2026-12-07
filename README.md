@@ -125,26 +125,35 @@ openocd -f <你的板子.cfg> -c "program fw/bridge.elf verify reset exit"
 ## 目录结构
 
 ```
-fw/bridge.c           STM32 波特率桥固件源码
-fw/bridge.elf         已编译好的固件（STM32F103C8T6）
+fw/bridge.c           STM32 波特率桥固件（V0.1 只读，单向）
+fw/bridge.elf         V0.1 编译产物，可直接烧
+fw/bridge_tx.c        V0.2 双向：视频下行 + AT 命令从 PA9 转发
+fw/startup.c          V0.2 用的启动文件（多一个 USART2 中断向量）
+fw/sniff.c            诊断固件：只收不发，用来验线（PA3 收到什么）
 tools/live_serial.py  串口 → ffmpeg(TCP) → tkinter 实时预览
+tools/c10_control.py  V0.2 预览 + 控制按钮（AT 命令）
+tools/c10_probe.py    协议探针：单条命令 + 前后画面差分
 tools/measure_bridge.py  三段丢包测量（收 / 发 / PC 收），需要 openocd telnet
 docs/桥接与烧写.md    接线、烧写、计数器地址、故障排查
+docs/协议笔记.md      AT 控制协议 + #TPUG 帧协议（逆向结果）
 screenshots/          效果截图
 ```
 
 ## 已知限制
 
 - **V0.1 只读**：不发送任何控制指令，云台姿态靠板载 IMU 自主增稳
+- **V0.2 控制尚未实测生效**：命令路径已通到 PA9，但相机 RX 现接在别处，需把相机 RX 改到 PA9（详见协议笔记 §四）
 - CH340 段仍有 0.3–2.5% 丢包（繁忙场景偏高），偶发单帧瑕疵，不影响观看
 - 需要一块 STM32 做桥，不能一根 USB 转串口直连
 - 摄像头 OSD 会显示 `No TFcard`（没插卡，不影响视频输出）
 
 ## 路线图
 
-- [x] **V0.1** 只读实时预览（本版本）
-- [ ] **V0.2** 云台控制：解析 C10 的串口控制协议，实现云台转动 / 变焦 / 拍照录像
-- [ ] V0.3 一体化：把桥和控制合到同一块 STM32，单 USB 线
+- [x] **V0.1** 只读实时预览
+- [x] **V0.2 协议逆向**：这套相机走 **AT 文本命令**（`AT+ANGLE -P90\r\n` 等），不是云卓三轴云台的 `#TPUG` 帧；命令表见 [docs/协议笔记.md](docs/协议笔记.md)
+- [x] **V0.2 固件**：双向桥 `fw/bridge_tx.c`，命令 PA3→PA9 转发已验证字节级一致
+- [ ] **V0.2 收尾**：相机 RX 接到 PA9 后验证实际动作（等接线）
+- [ ] V0.3 一体化：桥 + 控制 + 图形界面的单文件 exe
 
 ## 协议发现记录
 
