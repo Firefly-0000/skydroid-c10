@@ -27,10 +27,10 @@ FFMPEG = os.environ.get("FFMPEG") or r"H:\AITTS\ffmpeg\bin\ffmpeg.exe"
 
 TESTS = [
     ("P90 回中", "AT+ANGLE -P90\r\n"),
-    ("P0", "AT+ANGLE -P0\r\n"),
-    ("P180", "AT+ANGLE -P180\r\n"),
-    ("X1 俯仰+", "AT+ANGLE -X1\r\n"),
-    ("X0 俯仰-", "AT+ANGLE -X0\r\n"),
+    ("P0 向下", "AT+ANGLE -P0\r\n"),
+    ("P180 向上", "AT+ANGLE -P180\r\n"),
+    ("X1 向上", "AT+ANGLE -X1\r\n"),
+    ("X0 向下", "AT+ANGLE -X0\r\n"),
 ]
 
 THUMB = (48, 27)          # 缩略图尺寸：足够保留构图，又能压掉块状伪影

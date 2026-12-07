@@ -29,11 +29,11 @@ W, H = 640, 360
 
 # 按钮定义：(分组, 标签, 命令, 说明)
 BUTTONS = [
-    ("云台", "向上 / P0", "AT+ANGLE -P0\r\n", "俯仰到 P0"),
+    ("云台", "向上 / P180", "AT+ANGLE -P180\r\n", "俯仰到 P180（向上）"),
     ("云台", "回中 / P90", "AT+ANGLE -P90\r\n", "回中（P90）"),
-    ("云台", "向下 / P180", "AT+ANGLE -P180\r\n", "俯仰到 P180"),
-    ("云台", "俯仰 +X1", "AT+ANGLE -X1\r\n", "controlPitch(true)"),
-    ("云台", "俯仰 +X0", "AT+ANGLE -X0\r\n", "controlPitch(false)"),
+    ("云台", "向下 / P0", "AT+ANGLE -P0\r\n", "俯仰到 P0（向下）"),
+    ("云台", "俯仰向上 X1", "AT+ANGLE -X1\r\n", "controlPitch(true) 向上"),
+    ("云台", "俯仰向下 X0", "AT+ANGLE -X0\r\n", "controlPitch(false) 向下"),
     ("云台", "云台校准", "AT+ANGLE -C1\r\n", "calibrateTripod"),
     ("相机", "拍照", "AT+AZ -p2\r\n", "snapshot"),
     ("相机", "开始录像", "AT+AZ -p1\r\n", "record start"),
