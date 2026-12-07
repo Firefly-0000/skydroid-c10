@@ -37,7 +37,7 @@ CMD_HOLD_MS = 150
 
 # 数据链路波特率：500000 = STM32 APB1 32MHz / BRR 4，整数分频、Windows/Linux 都原生支持
 DEFAULT_BAUD = 500000
-MODE = "direct"         # direct=当前接线（相机 RX 在 CH340 TX）；relay=相机 RX 挪到 PA9
+MODE = "relay"          # relay=相机 RX 接 PA9（当前接线，按住不冻结）；direct=相机 RX 在 CH340 TX
 
 # 按住连发：首次延迟 HOLD_DELAY_MS 后开始，每 HOLD_REPEAT_MS 发一次，最长 HOLD_MAX_MS
 HOLD_DELAY_MS = 300
@@ -289,7 +289,7 @@ def main():
                     help="串口，如 COM17 / /dev/ttyUSB0；不给则自动搜索")
     ap.add_argument("--baud", type=int, default=DEFAULT_BAUD,
                     help="数据链路波特率（默认 500000；旧固件用 463768）")
-    ap.add_argument("--mode", choices=("relay", "direct"), default="direct",
+    ap.add_argument("--mode", choices=("relay", "direct"), default="relay",
                     help="relay=STM32 转发命令（推荐，视频不中断）；direct=PC 切波特率直驱")
     a = ap.parse_args()
     MODE = a.mode

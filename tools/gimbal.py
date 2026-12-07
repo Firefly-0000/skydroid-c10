@@ -132,7 +132,7 @@ def main():
     ap.add_argument("-p", "--port", default=None, help="串口，如 /dev/ttyUSB0 或 COM17")
     ap.add_argument("-b", "--baud", type=int, default=int(os.environ.get("C10_BAUD", DEFAULT_BAUD)),
                     help="数据链路波特率（默认 %d；旧固件用 463768）" % DEFAULT_BAUD)
-    ap.add_argument("-m", "--mode", choices=("relay", "direct"), default=os.environ.get("C10_MODE", "direct"),
+    ap.add_argument("-m", "--mode", choices=("relay", "direct"), default=os.environ.get("C10_MODE", "relay"),
                     help="relay=STM32 转发（推荐）；direct=PC 切波特率直驱")
     ap.add_argument("--repeat", type=int, default=1, help="重复发送次数")
     ap.add_argument("--list-ports", action="store_true", help="列出串口")
