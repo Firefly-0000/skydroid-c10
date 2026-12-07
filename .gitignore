@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 构建产物
+build/
+dist/
+*.spec
+*.map
+
+# 抓流/临时
+*.h264
+*.264
+*.mp4
+*.log
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store
