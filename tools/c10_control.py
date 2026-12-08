@@ -12,6 +12,7 @@
     AT+ANGLE -P0 / -P90 / -P180      俯仰角
     AT+ANGLE -X1 / -X0               俯仰控制
     AT+ANGLE -C1                     云台校准
+    AT+ANGLE -M0 / -M1               安装方位（M0=正装/吊装，M1=生产装法 +90；断电会丢，本程序每次启动自动下发）
     AT+AZ -p0 / -p1 / -p2            停录像 / 开录像 / 拍照
     AT+VIDEO -m0 -p1 -f15 -b300 -e1 -g8    640x360@15 300k
     AT+VIDEO -m0 -p2 -f15 -b600 -e1 -g8    720p 600k
@@ -38,6 +39,13 @@ CMD_HOLD_MS = 150
 # 数据链路波特率：500000 = STM32 APB1 32MHz / BRR 4，整数分频、Windows/Linux 都原生支持
 DEFAULT_BAUD = 500000
 MODE = "relay"          # relay=相机 RX 接 PA9（当前接线，按住不冻结）；direct=相机 RX 在 CH340 TX
+
+# 安装方位：0=正装/吊装，1=生产装法（俯仰 +90，实测 P0 向下 / P180 朝前），2/3 预留。
+# 实测 2026-12-07：该项**断电即丢**，回到 M0；生产装法下 M0 会让云台正对支架并抽搐。
+# 所以程序每次启动/打开串口后自动下发一次。
+MOUNT_MODE = 1
+MOUNT_AUTO_DELAY_MS = 1500     # 串口就绪后多久下发（给视频管线留点时间）
+MOUNT_NAMES = {0: "正装/吊装", 1: "生产装法 +90", 2: "M2", 3: "M3"}
 
 # 按住连发：首次延迟 HOLD_DELAY_MS 后开始，每 HOLD_REPEAT_MS 发一次，最长 HOLD_MAX_MS
 HOLD_DELAY_MS = 300
@@ -66,6 +74,8 @@ BUTTONS = [
     ("云台", "俯仰向上 X1", "AT+ANGLE -X1\r\n", "controlPitch(true) 向上"),
     ("云台", "俯仰向下 X0", "AT+ANGLE -X0\r\n", "controlPitch(false) 向下"),
     ("云台", "云台校准", "AT+ANGLE -C1\r\n", "calibrateTripod"),
+    ("安装方位", "正装 / M0", "AT+ANGLE -M0\r\n", "安装方位 M0（正装/吊装）"),
+    ("安装方位", "生产装法 / M1", "AT+ANGLE -M1\r\n", "安装方位 M1（+90 装法，P0 向下 / P180 朝前）"),
     ("相机", "拍照", "AT+AZ -p2\r\n", "snapshot"),
     ("相机", "开始录像", "AT+AZ -p1\r\n", "record start"),
     ("相机", "停止录像", "AT+AZ -p0\r\n", "record stop"),
@@ -124,6 +134,11 @@ class ControlApp:
                               relief="flat", anchor="w", padx=8, pady=3)
             b.pack(fill="x", pady=1)
 
+        # 安装方位：断电必丢，每次启动自动补发；也提供手动切换按钮
+        self.mount_label = tk.Label(right, text="安装方位：-%d %s" % (MOUNT_MODE, MOUNT_NAMES.get(MOUNT_MODE, "")),
+                                    fg="#c8b060", bg="#101010", anchor="w", font=("Microsoft YaHei", 8))
+        self.mount_label.pack(fill="x", pady=(4, 0))
+
         tk.Label(right, text="自定义 AT 命令", fg="#888888", bg="#101010",
                  anchor="w", font=("Microsoft YaHei", 9, "bold")).pack(fill="x", pady=(8, 2))
         self.entry = tk.Entry(right, bg="#1a1a1a", fg="#e0e0e0", insertbackground="#e0e0e0")
@@ -160,6 +175,15 @@ class ControlApp:
             self.set_status("串口打开失败", "#ff6666")
             return
         self.set_status("预览启动中…", "#cccccc")
+        # 安装方位断电必丢 → 串口一就绪自动补发一次
+        self.root.after(MOUNT_AUTO_DELAY_MS, self._auto_mount)
+
+    def _auto_mount(self):
+        if getattr(self, "_closed", False) or getattr(self.p, "ser", None) is None:
+            return
+        self.send("AT+ANGLE -M%d\r\n" % MOUNT_MODE, "安装方位 M%d" % MOUNT_MODE)
+        self._log("※ 安装方位已自动下发 -M%d（%s）——此项断电会丢"
+                  % (MOUNT_MODE, MOUNT_NAMES.get(MOUNT_MODE, "")))
 
     # ---- 按住连发 ----
     def _hold_start(self, cmd, tip):
@@ -214,6 +238,7 @@ class ControlApp:
 
     # ---- 发送 ----
     def send(self, cmd, tip=""):
+        global MOUNT_MODE
         ser = getattr(self.p, "ser", None)
         if ser is None:
             self.set_status("串口未就绪", "#ff6666")
@@ -240,6 +265,15 @@ class ControlApp:
                     self.root.after(CMD_HOLD_MS, lambda: self._restore_baud(video_baud))
             self.sent += 1
             self._log("→ %s" % cmd.replace("\r\n", ""))
+            # 手动发安装方位命令时同步状态显示
+            _c = cmd.strip()
+            if _c.startswith("AT+ANGLE -M") and len(_c) > 11 and _c[11].isdigit():
+                MOUNT_MODE = int(_c[11])
+                try:
+                    self.mount_label.config(text="安装方位：-%d %s"
+                                            % (MOUNT_MODE, MOUNT_NAMES.get(MOUNT_MODE, "")))
+                except Exception:
+                    pass
             self.set_status("已发送：%s" % (tip or cmd.strip()), "#7fd07f")
         except Exception as e:
             self.set_status("发送失败：%s" % e, "#ff6666")
@@ -323,7 +357,7 @@ def _close_splash():
 def main():
     _dbg('进入 main')
     import argparse
-    global MODE
+    global MODE, MOUNT_MODE
     ap = argparse.ArgumentParser(description="云台相机 预览+控制")
     ap.add_argument("--port", default=os.environ.get("C10_PORT"),
                     help="串口，如 COM17 / /dev/ttyUSB0；不给则自动搜索")
@@ -331,9 +365,14 @@ def main():
                     help="数据链路波特率（默认 500000；旧固件用 463768）")
     ap.add_argument("--mode", choices=("relay", "direct"), default="relay",
                     help="relay=STM32 转发命令（推荐，视频不中断）；direct=PC 切波特率直驱")
+    ap.add_argument("--mount", type=int, choices=(0, 1, 2, 3),
+                    default=int(os.environ.get("C10_MOUNT_MODE", "1")),
+                    help="安装方位：0=正装/吊装，1=生产装法 +90（默认）；启动自动下发")
     a = ap.parse_args()
     _close_splash()
     MODE = a.mode
+    MOUNT_MODE = a.mount
+    print("安装方位 -M%d（%s）" % (MOUNT_MODE, MOUNT_NAMES.get(MOUNT_MODE, "")))
     port = a.port
     if not port:
         # 优先直接认 CH340/CH341（毫秒级）。慢扫每个口 3 个波特率 × 4 秒，启动会多花十几秒。
